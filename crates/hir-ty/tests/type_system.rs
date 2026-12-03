@@ -499,3 +499,54 @@ endmodule
 
     assert_eq!(OwnerRef::new(owner, stream_id).display_source(&db).unwrap(), "{<<{a with [3:0]}}");
 }
+
+#[test]
+fn sized_and_named_casts_infer_width_and_integral_flags() {
+    let db = db_with_root_text(
+        r#"
+package p;
+  typedef logic [3:0] nibble_t;
+endpackage
+
+module m;
+  logic [7:0]        a;
+  bit signed [7:0]   s;
+  logic [2:0]        w3;
+  logic [3:0]        w4;
+  logic [2:0]        c_sized  = 3'(a);
+  bit signed [2:0]   c_signed = 3'(s);
+  p::nibble_t        c_named  = p::nibble_t'(a);
+endmodule
+"#,
+    );
+    let module = module_id(&db, "m");
+    let body = db.body_with_source_map(module);
+    let types = TypeSystem::new(&db);
+
+    let init_expr = |name: &str| {
+        body.decls
+            .values()
+            .find(|decl| decl.name.as_deref() == Some(name))
+            .and_then(|decl| decl.initializer)
+            .unwrap_or_else(|| panic!("missing initializer for {name}"))
+    };
+
+    let c_sized = init_expr("c_sized");
+    let c_signed = init_expr("c_signed");
+    let c_named = init_expr("c_named");
+
+    assert_eq!(OwnerRef::new(module, c_sized).display_source(&db).unwrap(), "3'(a)");
+
+    let sized_ty = types.type_of_expr(OwnerRef::new(module, c_sized));
+    let signed_ty = types.type_of_expr(OwnerRef::new(module, c_signed));
+    let named_ty = types.type_of_expr(OwnerRef::new(module, c_named));
+    let w3_ty = type_of_name(&db, module, "w3", NameContext::Value);
+    let w4_ty = type_of_name(&db, module, "w4", NameContext::Value);
+
+    assert_eq!(types.display_source(&sized_ty).unwrap(), "logic [3]");
+    assert_eq!(types.display_source(&signed_ty).unwrap(), "bit signed [3]");
+    assert_eq!(types.compatibility(&w3_ty, &sized_ty), Compatibility::Compatible);
+    assert_eq!(types.compatibility(&w4_ty, &sized_ty), Compatibility::Incompatible);
+    assert_eq!(types.compatibility(&w4_ty, &named_ty), Compatibility::Compatible);
+    assert_eq!(types.compatibility(&w3_ty, &named_ty), Compatibility::Incompatible);
+}

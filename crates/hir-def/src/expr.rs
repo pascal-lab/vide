@@ -236,6 +236,15 @@ pub enum PropertyExpr {
     Case { expr: ExprId, items: Box<[PropertyCaseItem]> },
 }
 
+#[derive(Debug, PartialEq, Eq, Clone, Hash)]
+pub enum CastTarget {
+    /// Syntactically unambiguous data type (e.g. `int'(x)`).
+    Type(DataTy),
+    /// Expression-form cast target: either a width expression (`3'(x)`,
+    /// `WIDTH'(x)`) or a type name (`my_type'(x)`, `pkg::my_type'(x)`).
+    Expr(ExprId),
+}
+
 #[derive(Default, Debug, PartialEq, Eq, Clone, Hash)]
 pub enum Expr {
     #[default]
@@ -308,7 +317,7 @@ pub enum Expr {
     Ident(Ident),
     Literal(Literal),
     Cast {
-        ty: DataTy,
+        target: CastTarget,
         expr: ExprId,
     },
     SignedCast {
@@ -900,12 +909,15 @@ impl<Store: LoweringStore> LoweringCtx<Store> {
     }
 
     fn lower_cast_expr(&mut self, expr: ast::CastExpression) -> Option<Expr> {
-        let ty = self.lower_data_ty(expr.left().as_data_type()?);
+        let target = match expr.left().as_data_type() {
+            Some(data_ty) => CastTarget::Type(self.lower_data_ty(data_ty)),
+            None => CastTarget::Expr(self.lower_expr(expr.left())),
+        };
 
         let expr = ast::Expression::cast(expr.right().syntax())
             .map(|right| self.lower_expr(right))
             .unwrap_or_else(|| self.alloc_missing_expr());
-        Some(Expr::Cast { ty, expr })
+        Some(Expr::Cast { target, expr })
     }
 
     fn lower_cast_signed_expr(&mut self, expr: ast::SignedCastExpression) -> Option<Expr> {
