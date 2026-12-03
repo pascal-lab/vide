@@ -12,7 +12,7 @@ use hir_def::{
 };
 use preproc_expand::file::HirFileId;
 use syntax::{
-    SyntaxKind, SyntaxTokenWithParent, SyntaxTrivia,
+    SyntaxKind, SyntaxNode, SyntaxTokenWithParent, SyntaxTrivia,
     ast::{self, AstNode},
     has_text_range::HasTextRange,
     token::SyntaxTokenWithParentExt,
@@ -502,6 +502,42 @@ fn collect_regions(db: &RootDb, file_id: HirFileId, folds: &mut Vec<Fold>, line_
     }
 }
 
+/// Span of actual (non-missing) source tokens in `node`.
+///
+/// Slang's `SyntaxNode::sourceRange()` includes parser-synthesized missing
+/// tokens (whose `rawText()` for punctuation/keywords is non-empty, causing
+/// `location + rawText.len()` to bleed across trailing newlines onto the next
+/// line). Computing fold spans from non-missing tokens prevents error recovery
+/// from fabricating bogus cross-line folds.
+fn real_token_range(node: SyntaxNode<'_>) -> Option<TextRange> {
+    let mut start = None;
+    let mut end = None;
+    for tok in node.tokens() {
+        if tok.tok.is_missing() {
+            continue;
+        }
+        let Some(range) = tok.text_range() else {
+            continue;
+        };
+        if range.is_empty() {
+            continue;
+        }
+        start.get_or_insert(range.start());
+        end = Some(range.end());
+    }
+    let (start, end) = (start?, end?);
+    (start < end).then(|| TextRange::new(start, end))
+}
+
+fn is_error_recovered_declaration(body: &Body, id: hir_def::declaration::DeclarationId) -> bool {
+    let decl = &body.declarations[id];
+    let decls = decl.decls();
+    if decls.is_empty() {
+        return !matches!(decl, hir_def::declaration::Declaration::ParamDecl(_));
+    }
+    decls.into_iter().all(|decl_id| body.decls[decl_id].name.is_none())
+}
+
 fn collect_body_scopes(
     db: &RootDb,
     folds: &mut Vec<Fold>,
@@ -509,13 +545,21 @@ fn collect_body_scopes(
     line_index: &LineIndex,
 ) {
     let data = body.data_ref();
+    let tree = db.parse(body.file_id());
+    let projection = db.source_projection(body.file_id());
+    let real_range = |source_id: SourceAstId| -> Option<TextRange> {
+        let node = projection.node(source_id, &tree)?;
+        real_token_range(node)
+    };
 
     for scope in data.scope_graph.scopes() {
         let declaration_ranges = scope
             .items()
             .iter()
             .filter_map(|item| match item {
-                BlockItem::DeclarationId(id) => body.source_range(db, *id),
+                BlockItem::DeclarationId(id) if !is_error_recovered_declaration(data, *id) => {
+                    real_range(body.source(*id)?)
+                }
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -523,13 +567,13 @@ fn collect_body_scopes(
         collect_item_groups(folds, declaration_ranges, FoldKind::Declaration, line_index);
 
         folds.collect_folds(
-            scope.declarators().iter().filter_map(|id| body.source_range(db, *id)),
+            scope.declarators().iter().filter_map(|id| real_range(body.source(*id)?)),
             FoldKind::Decl,
             line_index,
         );
 
         for &stmt_id in scope.statements() {
-            let Some(range) = body.source_range(db, stmt_id) else {
+            let Some(range) = body.source(stmt_id).and_then(real_range) else {
                 continue;
             };
             let kind = if matches!(data.stmts[stmt_id].kind, StmtKind::Block(_)) {
@@ -976,6 +1020,39 @@ endchecker</fold>
 <fold covergroup>covergroup cg @(posedge clk);
   cp: coverpoint x;
 endgroup</fold>
+endmodule</fold>
+"#,
+        );
+    }
+
+    #[test]
+    fn fold_error_recovered_library_in_sv_produces_no_declaration_fold() {
+        for text in [
+            "library lib;\n  include \"file\";\nendlibrary\n",
+            "library lib;\n  include \"file\";\n  include \"other\";\nendlibrary\n",
+            "library lib;\nendlibrary\n",
+        ] {
+            let (db, file_id) = db_with_file(text);
+            let folds = folding_ranges(&db, file_id);
+            assert!(
+                folds.is_empty(),
+                "error-recovered library syntax in .sv must not emit folds for {text:?}: {folds:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn fold_missing_semicolon_does_not_bleed_declaration_into_next_line() {
+        check_folds(
+            r#"<fold module>module m;
+  logic a
+endmodule</fold>
+"#,
+        );
+        check_folds(
+            r#"<fold module>module m;
+  <fold declaration>logic a
+  logic b;</fold>
 endmodule</fold>
 "#,
         );
