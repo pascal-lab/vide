@@ -175,6 +175,96 @@ endmodule
     assert!(!labels(&items).contains(&"wrong_width"), "unexpected completion items: {items:?}");
 }
 #[test]
+fn completes_named_port_expr_with_parameterized_widths() {
+    let text = r#"
+module leaf #(
+  parameter int WIDTH = 8,
+  parameter int DEPTH = 16
+) (
+  input  logic                     clk,
+  input  logic [WIDTH-1:0]         data_i,
+  input  logic [$clog2(DEPTH)-1:0] addr_i
+);
+endmodule
+
+module top;
+  localparam int WIDTH = 8;
+  localparam int WIDE  = 16;
+
+  logic             clk;
+  logic [WIDTH-1:0] data_8;
+  logic [WIDE-1:0]  data_16;
+  logic [3:0]       addr_4;
+
+  leaf #(
+    .WIDTH(WIDTH),
+    .DEPTH(16)
+  ) u_leaf (
+    .clk(),
+    .data_i(/*caret*/),
+    .addr_i()
+  );
+endmodule
+"#;
+    let items = completions_in_path(text, "/top.sv", None);
+    let names = labels(&items);
+    assert!(names.contains(&"data_8"), "expected data_8: {items:?}");
+    assert!(!names.contains(&"data_16"), "mismatched width should be filtered: {items:?}");
+    assert!(!names.contains(&"clk"), "mismatched 1-bit width should be filtered: {items:?}");
+
+    // Parameter override changes the port width from default 8 to 16.
+    let overridden = text.replace(".WIDTH(WIDTH),", ".WIDTH(WIDE),");
+    let items = completions_in_path(&overridden, "/top.sv", None);
+    let names = labels(&items);
+    assert!(names.contains(&"data_16"), "expected data_16 for overridden width: {items:?}");
+    assert!(
+        !names.contains(&"data_8"),
+        "default width should not match overridden port: {items:?}"
+    );
+
+    // $clog2(DEPTH) evaluates to 4 bits.
+    let addr_text = text
+        .replace(".data_i(/*caret*/),", ".data_i(),")
+        .replace(".addr_i()", ".addr_i(/*caret*/)");
+    let items = completions_in_path(&addr_text, "/top.sv", None);
+    let names = labels(&items);
+    assert!(names.contains(&"addr_4"), "expected addr_4 for $clog2(16): {items:?}");
+    assert!(!names.contains(&"data_8"), "mismatched width should be filtered: {items:?}");
+}
+
+#[test]
+fn completes_named_port_expr_with_undefaulted_symbolic_parameter() {
+    let text = r#"
+module leaf #(
+  parameter int WIDTH = 8
+) (
+  input logic [WIDTH-1:0] data_i
+);
+endmodule
+
+module wrapper #(
+  parameter int W
+) (
+  input logic [W-1:0] sig_w,
+  input real          sig_real
+);
+  leaf #(
+    .WIDTH(W)
+  ) u_leaf (
+    .data_i(/*caret*/)
+  );
+endmodule
+"#;
+    let items = completions_in_path(text, "/wrapper.sv", None);
+    let names = labels(&items);
+    assert!(
+        names.contains(&"sig_w"),
+        "symbolic-width integral signal should be suggested: {items:?}"
+    );
+    assert!(!names.contains(&"sig_real"), "incompatible real signal must stay filtered: {items:?}");
+}
+
+#[test]
 fn completes_top_level_module_prefix() {
     let items = completions_in_text("mo/*caret*/\n", None);
     assert!(labels(&items).contains(&"module"), "module completion missing: {items:?}");

@@ -499,3 +499,58 @@ endmodule
 
     assert_eq!(OwnerRef::new(owner, stream_id).display_source(&db).unwrap(), "{<<{a with [3:0]}}");
 }
+
+#[test]
+fn compatibility_evaluates_parameterized_and_overridden_widths() {
+    let db = db_with_root_text(
+        r#"
+module leaf #(
+  parameter int WIDTH = 8,
+  parameter int DEPTH = 16
+) (
+  input logic [WIDTH-1:0]         data_i,
+  input logic [$clog2(DEPTH)-1:0] addr_i
+);
+endmodule
+
+module top;
+  localparam int WIDTH = 8;
+  localparam int WIDE  = 16;
+  logic [WIDTH-1:0] data_8;
+  logic [WIDE-1:0]  data_16;
+  logic [3:0]       addr_4;
+
+  leaf #(.WIDTH(WIDTH), .DEPTH(16)) u_leaf(.data_i(data_8), .addr_i(addr_4));
+endmodule
+"#,
+    );
+    let leaf = module_id(&db, "leaf");
+    let top = module_id(&db, "top");
+    let types = TypeSystem::new(&db);
+
+    let port_data = type_of_name(&db, leaf, "data_i", NameContext::Value);
+    let port_addr = type_of_name(&db, leaf, "addr_i", NameContext::Value);
+    let sig_8 = type_of_name(&db, top, "data_8", NameContext::Value);
+    let sig_16 = type_of_name(&db, top, "data_16", NameContext::Value);
+    let sig_4 = type_of_name(&db, top, "addr_4", NameContext::Value);
+
+    assert_eq!(types.compatibility(&port_data, &sig_8), Compatibility::Compatible);
+    assert_eq!(types.compatibility(&port_data, &sig_16), Compatibility::Incompatible);
+    assert_eq!(types.compatibility(&port_addr, &sig_4), Compatibility::Compatible);
+    assert_eq!(types.compatibility(&port_addr, &sig_8), Compatibility::Incompatible);
+
+    let top_body = db.body(top);
+    let inst = top_body.instantiations.values().next().unwrap();
+    let assign0 = utils::get::GetRef::get(top_body.as_ref(), inst.param_assigns[0]);
+    let hir_def::module::instantiation::ParamAssign::Named(Some(name), Some(expr_id)) = assign0
+    else {
+        panic!("expected named param assign, got {assign0:?}");
+    };
+    assert_eq!(name.as_str(), "WIDTH");
+    assert_eq!(
+        types.eval_const_int(OwnerRef::new(top, *expr_id)),
+        Some(8),
+        "param assign expr was {:?}",
+        top_body.expr(*expr_id)
+    );
+}
