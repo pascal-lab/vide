@@ -555,6 +555,38 @@ endmodule
     }
 
     #[test]
+    fn sized_and_named_cast_expressions_lower_without_diagnostic() {
+        let text = r#"
+package p;
+  typedef logic [3:0] nibble_t;
+endpackage
+
+module test;
+  localparam int W = 4;
+  typedef logic [2:0] tri_t;
+  logic [7:0] a;
+  logic [2:0] b;
+  logic [3:0] c;
+  logic [4:0] d;
+  int         i;
+
+  assign b = 3'(a);
+  assign c = W'(a);
+  assign d = (W + 1)'(a);
+  assign b = tri_t'(a);
+  assign c = p::nibble_t'(a);
+  assign i = int'(a);
+endmodule
+"#;
+        let db = db_with_files(text, None);
+        let diagnostics = db.file_lowering_diagnostics(HirFileId::File(TOP));
+        assert!(
+            diagnostics.is_empty(),
+            "sized and type casts must lower without diagnostics: {diagnostics:?}"
+        );
+    }
+
+    #[test]
     fn property_case_expression_is_lowered_without_diagnostic() {
         let text = r#"
 module m(input logic x, y);
