@@ -252,6 +252,7 @@ mod slang_ffi {
         include!("syntax/wrapper.h");
 
         unsafe fn syntax_token_kind(token: *const SyntaxToken) -> u16;
+        unsafe fn syntax_token_is_missing(token: *const SyntaxToken) -> bool;
         unsafe fn syntax_token_range_valid(token: *const SyntaxToken) -> bool;
         unsafe fn syntax_token_range_start_buffer_id(token: *const SyntaxToken) -> u32;
         unsafe fn syntax_token_range_start_offset(token: *const SyntaxToken) -> usize;
