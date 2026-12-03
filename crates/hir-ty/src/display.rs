@@ -268,8 +268,8 @@ impl HirDisplay for OwnerRef<DataTy> {
                         IntKind::Integer => f.write_str("integer"),
                         IntKind::Time => f.write_str("time"),
                     }?;
-                    if *signing {
-                        f.write_str(" signed")?;
+                    if *signing != kind.default_signed() {
+                        f.write_str(if *signing { " signed" } else { " unsigned" })?;
                     }
                     Ok(())
                 }
