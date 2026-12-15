@@ -181,6 +181,7 @@ impl LowerModuleCtx<'_> {
             }
         }
 
+        let mut implicit_port_decls = Vec::new();
         for member in decl.members().children() {
             use ast::Member::*;
             let idx: BodyItem = match member {
@@ -258,7 +259,13 @@ impl LowerModuleCtx<'_> {
                 ProceduralBlock(proc) => self.lower_proc(proc).into(),
 
                 // Ports
-                PortDeclaration(port) => self.lower_port_decl(port).into(),
+                PortDeclaration(port) => {
+                    let (id, used_implicit_net) = self.lower_port_decl(port);
+                    if used_implicit_net {
+                        implicit_port_decls.push((id, port.header().syntax()));
+                    }
+                    id.into()
+                }
                 ExplicitAnsiPort(_) | ImplicitAnsiPort(_) => continue,
 
                 // Imports
@@ -509,6 +516,7 @@ impl LowerModuleCtx<'_> {
             };
             self.store.data.items.push(idx.clone());
         }
+        self.diagnose_implicit_nonansi_ports(&implicit_port_decls);
     }
 }
 

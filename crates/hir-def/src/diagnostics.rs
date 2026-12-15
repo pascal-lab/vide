@@ -1153,12 +1153,87 @@ endprogram
 
     #[test]
     fn default_nettype_none_diagnoses_implicit_nets() {
-        let text = "`default_nettype none\nmodule m(input a);\nendmodule\n";
+        let text =
+            "`default_nettype none\nmodule m(input a, output [3:0] b, inout c);\nendmodule\n";
         let db = db_with_files(text, None);
-        let diagnostics = db.file_lowering_diagnostics(HirFileId::File(TOP));
-        assert!(
-            diagnostics.iter().any(|diag| diag.message.contains("default_nettype none")),
-            "implicit net under `default_nettype none` must be diagnosed: {diagnostics:?}"
+        let all_diagnostics = db.file_lowering_diagnostics(HirFileId::File(TOP));
+        let diagnostics: Vec<_> = all_diagnostics
+            .iter()
+            .filter(|diag| diag.message.contains("default_nettype none"))
+            .collect();
+        assert_eq!(
+            diagnostics.len(),
+            3,
+            "each implicit ANSI port header must be diagnosed exactly once: {diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn default_nettype_none_allows_explicit_ansi_and_non_ansi_ports() {
+        let text = r#"
+`default_nettype none
+`define EXPLICIT_PORT(name) input wire logic name
+
+typedef struct packed { logic x; } my_struct_t;
+interface bus_if;
+  logic valid;
+  modport master(output valid);
+endinterface
+
+module ansi_explicit (
+    input  wire logic clk,
+    input  wire       w,
+    input  tri        t,
+    input  triand     ta,
+    input  trior      to,
+    input  trireg     tr,
+    input  tri0       t0,
+    input  tri1       t1,
+    input  supply0    s0,
+    input  supply1    s1,
+    input  wand       wa,
+    input  wor        wo,
+    input  uwire      uw,
+    inout  wire       io,
+    input  logic      l,
+    output reg        r,
+    output logic signed [7:0] s,
+    input  var logic  v,
+    ref    logic      rf,
+    input  my_struct_t st,
+    bus_if            bif,
+    bus_if.master     bm,
+    interface         gif,
+    `EXPLICIT_PORT(macro_clk),
+    inherited_clk
+);
+endmodule
+
+module non_ansi_explicit (a, b, c, d);
+    input  wire a;
+    output reg  b;
+    input       c;
+    wire        c;
+    output      d;
+    reg         d;
+endmodule
+
+module non_ansi_implicit (a, b);
+    input  a;
+    output b;
+endmodule
+`default_nettype wire
+"#;
+        let db = db_with_files(text, None);
+        let all_diagnostics = db.file_lowering_diagnostics(HirFileId::File(TOP));
+        let diagnostics: Vec<_> = all_diagnostics
+            .iter()
+            .filter(|diag| diag.message.contains("default_nettype none"))
+            .collect();
+        assert_eq!(
+            diagnostics.len(),
+            2,
+            "only the two unbacked non-ANSI implicit ports should be diagnosed: {diagnostics:?}"
         );
     }
 
