@@ -15,7 +15,8 @@ use super::{
         overridable_params_of_module_sorted, ports_of_module_in_order, ports_of_module_sorted,
     },
     typed_filter::{
-        const_candidates_in_module, expected_param_ty, expected_port_ty, is_compatible_typed_value,
+        const_candidates_in_module, expected_param_ty, expected_port_ty,
+        instantiation_param_overrides, is_compatible_port_value, is_compatible_typed_value,
         value_candidates_in_module,
     },
 };
@@ -128,11 +129,10 @@ fn complete_port_connections(
     let Some(instantiation) = enclosing_instantiation(instance.syntax()) else {
         return Vec::new();
     };
-    let Some(current_module_id) =
-        sema.resolve_instantiation(file_id, instantiation).map(|it| it.cont_id)
-    else {
+    let Some(instantiation_ref) = sema.resolve_instantiation(file_id, instantiation) else {
         return Vec::new();
     };
+    let current_module_id = instantiation_ref.cont_id;
     let Some(target_module_id) =
         resolve_target_module_id(db, &sema, position.file_id, instantiation)
     else {
@@ -175,12 +175,15 @@ fn complete_port_connections(
     let Some(expected_ty) = expected_port_ty(db, target_module_id, port_name) else {
         return Vec::new();
     };
+    let overrides = instantiation_param_overrides(db, instantiation_ref, target_module_id);
 
     let candidates = value_candidates_in_module(db, current_module_id);
     candidates
         .into_iter()
         .filter(|(name, _)| name.starts_with(prefix))
-        .filter(|(_, candidate_ty)| is_compatible_typed_value(db, &expected_ty, candidate_ty))
+        .filter(|(_, candidate_ty)| {
+            is_compatible_port_value(db, target_module_id, &overrides, &expected_ty, candidate_ty)
+        })
         .map(|(name, _)| CompletionCandidate::text(name, ctx.replacement))
         .collect()
 }

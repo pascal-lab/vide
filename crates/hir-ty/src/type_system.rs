@@ -8,11 +8,12 @@ use hir_def::{
     symbol::Resolution,
     typedef::TypedefId,
 };
+use rustc_hash::FxHashMap;
 use syntax::SyntaxKind;
 use triomphe::Arc;
 
 use crate::{
-    compatibility::{compatibility, is_typed_value},
+    compatibility::{compatibility, compatibility_with_overrides, eval_const_int, is_typed_value},
     db::TyDb,
     display::{HirDisplay, HirDisplayError},
     infer::normalize_data_ty,
@@ -128,6 +129,25 @@ impl<'db> TypeSystem<'db> {
 
     pub fn compatibility(&self, expected: &Type, candidate: &Type) -> Compatibility {
         compatibility(self.db, expected.ty(), candidate.ty())
+    }
+
+    pub fn compatibility_with_overrides(
+        &self,
+        expected: &Type,
+        override_owner: OwnerId,
+        expected_overrides: &FxHashMap<Ident, Option<i128>>,
+        candidate: &Type,
+    ) -> Compatibility {
+        compatibility_with_overrides(
+            self.db,
+            expected.ty(),
+            Some((override_owner, expected_overrides)),
+            candidate.ty(),
+        )
+    }
+
+    pub fn eval_const_int(&self, expr: OwnerRef<ExprId>) -> Option<i128> {
+        eval_const_int(self.db, expr.cont_id, expr.value)
     }
 
     pub fn is_typed_value(&self, ty: &Type) -> bool {
