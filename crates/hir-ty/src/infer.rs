@@ -4,8 +4,8 @@ use hir_def::{
     container::OwnerRef,
     def_id::DefId,
     expr::{
-        Expr, ExprId,
-        data_ty::{BuiltinDataTy, BuiltinDataTyId, DataTy, Dimension, IntKind, TypeRef},
+        CastTarget, Expr, ExprId,
+        data_ty::{BuiltinDataTy, BuiltinDataTyId, DataTy, Dimension, IntKind, TypeRef, VecKind},
         declarator::{DeclId, DeclaratorParent},
     },
     module::port::PortDeclId,
@@ -315,8 +315,101 @@ fn type_of_expr_impl(db: &dyn TyDb, expr: OwnerRef<ExprId>) -> TyResult {
             selected
         }
         Expr::ElementSelect { receiver, .. } => type_of_expr_impl(db, expr.with_value(*receiver)),
-        Expr::Cast { ty, .. } => normalize_data_ty(db, expr.cont_id, ty.clone()),
+        Expr::Cast { target, expr: operand } => match target {
+            CastTarget::Type(ty) => normalize_data_ty(db, expr.cont_id, ty.clone()),
+            CastTarget::Expr(target_expr) => {
+                type_of_expr_cast(db, expr.cont_id, *target_expr, *operand)
+            }
+        },
         _ => TyResult::new(Ty::Unknown),
+    }
+}
+
+/// Infers the type of an expression-headed cast (`target'(operand)`).
+///
+/// The syntax is shared between named type casts (`my_type'(x)`,
+/// `pkg::my_type'(x)`) and sized casts (`3'(x)`, `WIDTH'(x)`): resolve the
+/// target in the type namespace first, and fall back to a sized integral cast
+/// preserving the operand's signedness and 2-state/4-state kind.
+fn type_of_expr_cast(
+    db: &dyn TyDb,
+    container: OwnerId,
+    target_expr: ExprId,
+    operand: ExprId,
+) -> TyResult {
+    let data = container.data(db);
+    if let Some(segments) = expr_type_path(&data, target_expr)
+        && let Some(def_id) = resolve_path(db, container, &segments, NameContext::Type).unique()
+        && def_id.kind(db) == DefKind::Typedef
+    {
+        return type_of_def_id(db, def_id);
+    }
+
+    let operand_ty = type_of_expr_impl(db, OwnerRef::new(container, operand));
+    let Some((kind, signing)) = integral_vector_flags(db, &operand_ty.ty) else {
+        return TyResult { ty: Ty::Unknown, diagnostics: operand_ty.diagnostics };
+    };
+    let vector = BuiltinDataTy::Vector {
+        kind,
+        signing,
+        dimensions: [Some(Dimension::Size(target_expr))].into_iter().collect(),
+    };
+    TyResult {
+        ty: Ty::Builtin(BuiltinTy::Data { id: BuiltinDataTyId::new(vector), container }),
+        diagnostics: operand_ty.diagnostics,
+    }
+}
+
+fn expr_type_path(data: &hir_def::body::Body, expr_id: ExprId) -> Option<Vec<Ident>> {
+    match data.expr(expr_id) {
+        Expr::Ident(ident) => Some(vec![ident.clone()]),
+        Expr::Field { receiver, field } => {
+            let mut segments = expr_type_path(data, *receiver)?;
+            segments.push(field.clone()?);
+            Some(segments)
+        }
+        _ => None,
+    }
+}
+
+fn integral_vector_flags(db: &dyn TyDb, ty: &Ty) -> Option<(VecKind, bool)> {
+    match ty {
+        Ty::Alias { target, .. } => integral_vector_flags(db, target),
+        Ty::Builtin(BuiltinTy::Data { id, .. }) => match id.get() {
+            BuiltinDataTy::Int { kind, signing } => {
+                let vec_kind = match kind {
+                    IntKind::Byte | IntKind::ShortInt | IntKind::Int | IntKind::LongInt => {
+                        VecKind::Bit
+                    }
+                    IntKind::Integer | IntKind::Time => VecKind::Logic,
+                };
+                Some((vec_kind, *signing))
+            }
+            BuiltinDataTy::Vector { kind, signing, .. } => {
+                let vec_kind = match kind {
+                    VecKind::Bit => VecKind::Bit,
+                    VecKind::Logic | VecKind::Reg => VecKind::Logic,
+                };
+                Some((vec_kind, *signing))
+            }
+            BuiltinDataTy::Real(_)
+            | BuiltinDataTy::String
+            | BuiltinDataTy::Event
+            | BuiltinDataTy::Chandle
+            | BuiltinDataTy::Void => None,
+        },
+        Ty::Enum(def_id) => {
+            if let Some(DataTy::Enum(enum_id)) = def_id.data_type(db)
+                && let Some(base) = enum_id.cont_id.data(db).enum_def(enum_id.value).base_ty.clone()
+            {
+                let normalized = normalize_data_ty(db, enum_id.cont_id, base).ty;
+                if let Some(flags) = integral_vector_flags(db, &normalized) {
+                    return Some(flags);
+                }
+            }
+            Some((VecKind::Bit, true))
+        }
+        _ => None,
     }
 }
 

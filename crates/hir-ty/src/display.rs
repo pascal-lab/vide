@@ -927,10 +927,16 @@ impl HirDisplay for OwnerRef<&Expr> {
             }
             Expr::Ident(name) => f.write_str(name),
             Expr::Literal(lit) => lit.hir_fmt(f),
-            Expr::Cast { ty, expr } => {
-                self.with_value(ty.clone()).hir_fmt(f)?;
-                f.write_str("'")?;
-                f.write_str("(")?;
+            Expr::Cast { target, expr } => {
+                match target {
+                    hir_def::expr::CastTarget::Type(ty) => {
+                        self.with_value(ty.clone()).hir_fmt(f)?;
+                    }
+                    hir_def::expr::CastTarget::Expr(target_expr) => {
+                        self.with_value(*target_expr).hir_fmt(f)?;
+                    }
+                }
+                f.write_str("'(")?;
                 self.with_value(*expr).hir_fmt(f)?;
                 f.write_str(")")
             }
