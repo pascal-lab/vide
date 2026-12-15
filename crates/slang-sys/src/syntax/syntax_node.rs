@@ -257,6 +257,10 @@ impl<'a> SyntaxToken<'a> {
         TokenKind::from_raw(unsafe { ffi::syntax_token_kind(self.raw.as_ptr()) })
     }
 
+    pub fn is_missing(self) -> bool {
+        unsafe { ffi::syntax_token_is_missing(self.raw.as_ptr()) }
+    }
+
     pub fn range(self) -> Option<SourceRange> {
         let valid = unsafe { ffi::syntax_token_range_valid(self.raw.as_ptr()) };
         if !valid {

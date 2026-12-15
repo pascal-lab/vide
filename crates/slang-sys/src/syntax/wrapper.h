@@ -184,6 +184,7 @@ namespace slang_sys::syntax {
 
     namespace token {
         uint16_t syntax_token_kind(const SyntaxToken *token);
+        bool syntax_token_is_missing(const SyntaxToken *token);
         bool syntax_token_range_valid(const SyntaxToken *token);
         uint32_t syntax_token_range_start_buffer_id(const SyntaxToken *token);
         std::size_t syntax_token_range_start_offset(const SyntaxToken *token);

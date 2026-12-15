@@ -1385,6 +1385,9 @@ namespace slang_sys::syntax::token {
     uint16_t syntax_token_kind(const SyntaxToken *token) {
         return static_cast<uint16_t>(token->kind);
     }
+    bool syntax_token_is_missing(const SyntaxToken *token) {
+        return token->isMissing();
+    }
 
     bool syntax_token_range_valid(const SyntaxToken *token) {
         return helper::source_range_valid(helper::token_range(token));
