@@ -77,6 +77,14 @@ pub enum IntKind {
     Time,
 }
 
+impl IntKind {
+    /// IEEE 1800-2023 §6.11 Table 6-8: integer atom types default to signed,
+    /// except `time`, which defaults to unsigned.
+    pub fn default_signed(self) -> bool {
+        !matches!(self, IntKind::Time)
+    }
+}
+
 #[derive(Default, Debug, PartialEq, Eq, Clone, Copy, Hash)]
 pub enum VecKind {
     Bit,
@@ -345,7 +353,11 @@ impl<Store: LoweringStore> LoweringCtx<Store> {
             LogicType(_) => Either::Right(VecKind::Logic),
         };
 
-        let signing = Self::lower_signing(ty.signing()).unwrap_or(matches!(kind, Either::Left(_)));
+        let default_signed = match kind {
+            Either::Left(int_kind) => int_kind.default_signed(),
+            Either::Right(_) => false,
+        };
+        let signing = Self::lower_signing(ty.signing()).unwrap_or(default_signed);
 
         let dimensions = ty.dimensions().children().map(|dim| self.lower_dimension(dim)).collect();
         match kind {

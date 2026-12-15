@@ -499,3 +499,33 @@ endmodule
 
     assert_eq!(OwnerRef::new(owner, stream_id).display_source(&db).unwrap(), "{<<{a with [3:0]}}");
 }
+
+#[test]
+fn integer_and_vector_signing_displays_only_non_default_modifiers() {
+    let db = db_with_root_text(
+        r#"
+module m;
+  reg [7:0]        r_default;
+  reg signed [7:0] r_signed;
+  logic            l_default;
+  int              i_default;
+  int unsigned     i_unsigned;
+  integer          int_default;
+  time             t_default;
+  time signed      t_signed;
+endmodule
+"#,
+    );
+    let module = module_id(&db, "m");
+    let render =
+        |name: &str| display_type(&db, &type_of_name(&db, module, name, NameContext::Value));
+
+    assert_eq!(render("r_default"), "reg [7:0]");
+    assert_eq!(render("r_signed"), "reg signed [7:0]");
+    assert_eq!(render("l_default"), "logic");
+    assert_eq!(render("i_default"), "int");
+    assert_eq!(render("i_unsigned"), "int unsigned");
+    assert_eq!(render("int_default"), "integer");
+    assert_eq!(render("t_default"), "time");
+    assert_eq!(render("t_signed"), "time signed");
+}
