@@ -35,6 +35,7 @@ pub enum FoldKind {
     Module,
     Config,
     Library,
+    ParamList,
     PortList,
     Decl,
     Declaration,
@@ -336,27 +337,48 @@ fn collect_module(
     let src_map = module.source_map();
     let projection = db.source_projection(module_id.file(db));
 
-    if let Some(port_list_range) = src_map
+    let tree = db.parse(module_id.file(db));
+    let param_list_fold = projection
+        .node(module_id.ast_id(db), &tree)
+        .and_then(ast::ModuleDeclaration::cast)
+        .and_then(|decl| decl.header().parameters())
+        .and_then(|params| params.syntax().text_range())
+        .and_then(|range| Fold::try_build(range, FoldKind::ParamList, line_index));
+    let port_list_fold = src_map
         .port_srcs
         .port_list_src()
         .and_then(|source| projection.origin(source))
         .and_then(|origin| origin.full_range())
-    {
-        let port_list_fold = Fold::try_build(port_list_range, FoldKind::PortList, line_index);
-        let module_body_start = port_list_fold
+        .and_then(|range| Fold::try_build(range, FoldKind::PortList, line_index));
+
+    let module_start_line = line_index.try_line_col(module_range.start()).map(|lc| lc.line);
+    let header_occupies_module_line =
+        [&param_list_fold, &port_list_fold].into_iter().flatten().any(|fold| {
+            line_index.try_line_col(fold.range.start()).map(|lc| lc.line) == module_start_line
+        });
+
+    let module_body_start = if header_occupies_module_line {
+        port_list_fold
             .as_ref()
-            .and_then(|port_list| {
-                let line = line_index.try_line_col(port_list.range.end())?.line + 1;
+            .or(param_list_fold.as_ref())
+            .and_then(|fold| {
+                let line = line_index.try_line_col(fold.range.end())?.line + 1;
                 line_index.range_for_line(line.min(line_index.lines_len().saturating_sub(1)))
             })
-            .unwrap_or(module_range);
-
-        folds.extend(port_list_fold);
-
-        let range = TextRange::new(module_body_start.start(), module_range.end());
-        folds.extend(Fold::try_build(range, FoldKind::Module, line_index));
+            .map(|range| range.start())
+            .unwrap_or_else(|| module_range.start())
     } else {
-        folds.collect_fold(module_range, FoldKind::Module, line_index);
+        module_range.start()
+    };
+
+    folds.extend(param_list_fold);
+    folds.extend(port_list_fold);
+    if module_body_start < module_range.end() {
+        folds.collect_fold(
+            TextRange::new(module_body_start, module_range.end()),
+            FoldKind::Module,
+            line_index,
+        );
     }
 
     folds.collect_folds(src_map.assign_srcs.ranges(&projection), FoldKind::ContAssign, line_index);
@@ -624,6 +646,7 @@ mod tests {
             "module" => FoldKind::Module,
             "config" => FoldKind::Config,
             "library" => FoldKind::Library,
+            "paramlist" => FoldKind::ParamList,
             "portlist" => FoldKind::PortList,
             "decl" => FoldKind::Decl,
             "declaration" => FoldKind::Declaration,
@@ -737,6 +760,50 @@ logic y;</fold>
   always_comb <fold block>begin
     x = a;
   end</fold>
+endmodule</fold>
+"#,
+        );
+    }
+
+    #[test]
+    fn fold_module_with_parameter_list_and_port_list() {
+        check_folds(
+            r#"module mux2 <fold paramlist>#(
+  parameter int WIDTH = 8
+)</fold> <fold portlist>(
+  input logic [WIDTH-1:0] a,
+  output logic [WIDTH-1:0] y
+)</fold>;
+<fold module>  assign y = a;
+endmodule</fold>
+"#,
+        );
+    }
+
+    #[test]
+    fn fold_module_with_multiline_parameter_list_only() {
+        check_folds(
+            r#"module mux2 <fold paramlist>#(
+  parameter int WIDTH = 8
+)</fold> (input logic a, output logic y);
+<fold module>  assign y = a;
+endmodule</fold>
+"#,
+        );
+    }
+
+    #[test]
+    fn fold_module_with_header_lists_on_following_lines() {
+        check_folds(
+            r#"<fold module>module mux2
+<fold paramlist>#(
+  parameter int WIDTH = 8
+)</fold>
+<fold portlist>(
+  input logic a,
+  output logic y
+)</fold>;
+  assign y = a;
 endmodule</fold>
 "#,
         );
